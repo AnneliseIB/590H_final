@@ -18,10 +18,6 @@ uv run python -m agents590 krisj_echo --instruction "The same shared entry point
 directory, `--model` overrides the agent's model, and `--env-file` explicitly loads
 configuration without overriding variables already exported in the shell.
 
-The `krisj_echo` agent returns the instruction without tools or API requests. The
-`krisj_starter` agent is the migrated course scaffold: its model/tool loop intentionally
-raises `NotImplementedError` until implemented. Its settings already support
-per-run model overrides through `RunContext.model`.
 
 For use outside this checkout:
 

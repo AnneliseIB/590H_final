@@ -23,6 +23,7 @@ webp_agent = "agents590.webp_agent:WebpAgent"
 lucasdmo_makenomistakes = "agents590.lucasdmo_makenomistakes:MyAgent"
 aibowers_agent = "agents590.aibowers_agent:MyAgent"
 bazaar_agent = "agents590.bazaar_agent:BazaarAgent"
+bazaar_tom_agent = "agents590.bazaar_tom_agent:TomBazaarAgent"
 
 [dependency-groups]
 dev = [

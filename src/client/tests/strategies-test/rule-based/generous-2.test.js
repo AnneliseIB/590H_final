@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { bundle, createStrategyHarness } = require('../helpers/strategy-harness');
+const { bundle, createStrategyHarness } = require('../../helpers/strategy-harness');
 const ad = (stationId, selling, seeking) => ({ stationId, advertisementId: stationId,
   status: 1, expiresTick: 200, selling: { items: selling }, seeking: { items: seeking } });
 const setup = overrides => { const h = createStrategyHarness('generous-2', overrides); h.start(); return h; };

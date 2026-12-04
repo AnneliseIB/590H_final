@@ -5,7 +5,8 @@ const { createStrategyHarness } = require('../helpers/strategy-harness');
 
 for (const name of getStrategyNames()) {
 	test(`${name} satisfies the shared strategy contract`, () => {
-		const strategyOptions = name === 'aibowers-agent' ? {
+		// Model-backed strategies must not start a Python worker or write a real report.
+		const strategyOptions = name.endsWith('-agent') ? {
 			agentBridge: {
 				requestDecision: async () => ({ decision: '{"action":"wait"}' }),
 				close() {},

@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createAibowersAgentStrategy } = require('../../strategies/agent-strategy');
+const { createAibowersAgentStrategy } = require('../../../strategies/agent-based/agent-strategy');
 
 const state = () => ({
 	runId: 'run-1',

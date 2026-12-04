@@ -1,5 +1,5 @@
 import json
-from typing import cast
+from typing import ClassVar, cast
 
 from openai import AsyncOpenAI
 from openai.types.responses import ToolParam
@@ -128,17 +128,32 @@ def _function_tool(name: str, description: str, properties: dict[str, object]) -
     }
 
 
-BAZAAR_TOOLS: list[ToolParam] = [
-    _function_tool(name, description, properties)
-    for name, (description, properties) in _TOOL_SPECS.items()
-]
-TOOL_ARGUMENTS: dict[str, set[str]] = {
-    name: set(properties) for name, (_, properties) in _TOOL_SPECS.items()
-}
+def build_tools(
+    shared_properties: dict[str, dict[str, object]] | None = None,
+    extra_properties: dict[str, dict[str, dict[str, object]]] | None = None,
+) -> tuple[list[ToolParam], dict[str, set[str]]]:
+    """Build the action tools and each tool's argument names."""
+    tools: list[ToolParam] = []
+    arguments: dict[str, set[str]] = {}
+    for name, (description, properties) in _TOOL_SPECS.items():
+        combined = {
+            **properties,
+            **(extra_properties or {}).get(name, {}),
+            **(shared_properties or {}),
+        }
+        tools.append(_function_tool(name, description, combined))
+        arguments[name] = set(combined)
+    return tools, arguments
 
 
-def _serialize_tool_decision(name: str, arguments_json: str) -> str:
-    if name not in TOOL_ARGUMENTS:
+BAZAAR_TOOLS, TOOL_ARGUMENTS = build_tools()
+
+
+def _serialize_tool_decision(
+    name: str, arguments_json: str, tool_arguments: dict[str, set[str]] | None = None
+) -> str:
+    expected = TOOL_ARGUMENTS if tool_arguments is None else tool_arguments
+    if name not in expected:
         raise ValueError(f"Unsupported Bazaar action tool {name!r}.")
     try:
         parsed = json.loads(arguments_json)
@@ -147,12 +162,20 @@ def _serialize_tool_decision(name: str, arguments_json: str) -> str:
     if not isinstance(parsed, dict):
         raise ValueError(f"Bazaar tool {name!r} arguments must be a JSON object.")
     arguments = cast(dict[str, object], parsed)
-    if arguments.keys() != TOOL_ARGUMENTS[name]:
+    if arguments.keys() != expected[name]:
         raise ValueError(f"Bazaar tool {name!r} returned an invalid parameter set.")
     return json.dumps({"action": name, **arguments}, separators=(",", ":"))
 
 
 class BazaarAgent:
+    """The baseline: it sees the current state and its own recent events only."""
+
+    # Subclasses change only what the model is told and which arguments its
+    # tools carry, so the comparison conditions share everything else.
+    INSTRUCTIONS: ClassVar[str] = DECISION_INSTRUCTIONS
+    TOOLS: ClassVar[list[ToolParam]] = BAZAAR_TOOLS
+    TOOL_ARGUMENTS: ClassVar[dict[str, set[str]]] = TOOL_ARGUMENTS
+
     # The Responses API counts reasoning tokens against this limit as well as
     # the visible tool call. A 256-token cap often ended before a tool call.
     MAX_OUTPUT_TOKENS = 2048
@@ -187,13 +210,13 @@ class BazaarAgent:
         client = self._get_client(settings)
         response = await client.responses.create(
             model=settings.model,
-            instructions=DECISION_INSTRUCTIONS,
+            instructions=self.INSTRUCTIONS,
             input=instruction,
             max_output_tokens=self.MAX_OUTPUT_TOKENS,
             reasoning={"effort": self.REASONING_EFFORT},
             store=False,
             background=False,
-            tools=BAZAAR_TOOLS,
+            tools=self.TOOLS,
             tool_choice="required",
             parallel_tool_calls=False,
             timeout=self.REQUEST_TIMEOUT_SECONDS,
@@ -214,7 +237,9 @@ class BazaarAgent:
                         arguments = {
                             key: value for key, value in decision.items() if key != "action"
                         }
-                        decision_text = _serialize_tool_decision(action, json.dumps(arguments))
+                        decision_text = _serialize_tool_decision(
+                            action, json.dumps(arguments), self.TOOL_ARGUMENTS
+                        )
 
             if decision_text is None:
                 output_types = [item.type for item in response.output]
@@ -246,14 +271,18 @@ class BazaarAgent:
             raise RuntimeError(f"Expected one Bazaar action tool call; received {len(tool_calls)}.")
         else:
             decision_text = _serialize_tool_decision(
-                tool_calls[0].name, tool_calls[0].arguments
+                tool_calls[0].name, tool_calls[0].arguments, self.TOOL_ARGUMENTS
             )
         usage = response.usage
-        token_usage = None if usage is None else {
-            "inputTokens": usage.input_tokens,
-            "outputTokens": usage.output_tokens,
-            "cachedTokens": usage.input_tokens_details.cached_tokens or 0,
-        }
+        token_usage = (
+            None
+            if usage is None
+            else {
+                "inputTokens": usage.input_tokens,
+                "outputTokens": usage.output_tokens,
+                "cachedTokens": usage.input_tokens_details.cached_tokens or 0,
+            }
+        )
         return decision_text, token_usage
 
     async def run(self, instruction: str, context: RunContext) -> str:

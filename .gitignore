@@ -13,6 +13,6 @@ build/
 validation-credentials.json
 validation-report.json
 */*/node_modules
-client/logs/
-!.env.example
+*/*/logs
+=!.env.example
 .DS_Store

@@ -10,19 +10,21 @@ try {
       count: { type: 'string', short: 'n', default: '3' },
       strategy: { type: 'string' },
       'exit-on-finish': { type: 'boolean' },
+      credentials: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
     strict: true,
   }));
 } catch (error) {
   console.error(error.message);
-  console.error('Usage: npm run start:many -- [--count <number>] --strategy <name> [--exit-on-finish]');
+  console.error('Usage: npm run start:many -- [--count <number>] --strategy <name> [--exit-on-finish] [--credentials <file>]');
   process.exit(1);
 }
 
 if (values.help) {
-  console.log('Usage: npm run start:many -- [--count <number>] --strategy <name> [--exit-on-finish]');
-  console.log('Starts one client per station using ../validation-credentials.json.');
+  console.log('Usage: npm run start:many -- [--count <number>] --strategy <name> [--exit-on-finish] [--credentials <file>]');
+  console.log('Starts one client per station using ../validation-credentials.json, or the file');
+  console.log('given by --credentials or BAZAAR_CREDENTIALS_FILE (for example the server\'s own).');
   console.log('With --exit-on-finish every client exits when the run ends, and so does this launcher;');
   console.log('it exits non-zero if any client failed.');
   process.exit(0);
@@ -36,15 +38,17 @@ if (!Number.isInteger(count) || count < 1) {
 
 let players;
 try {
-  const credentialsPath = path.resolve(__dirname, '../validation-credentials.json');
+  const credentialsPath = path.resolve(values.credentials
+    || process.env.BAZAAR_CREDENTIALS_FILE
+    || path.resolve(__dirname, '../validation-credentials.json'));
   ({ players } = JSON.parse(fs.readFileSync(credentialsPath, 'utf8')));
 } catch (error) {
-  console.error(`Could not load ../validation-credentials.json: ${error.message}`);
+  console.error(`Could not load the credentials file: ${error.message}`);
   process.exit(1);
 }
 
 if (!Array.isArray(players)) {
-  console.error('../validation-credentials.json must contain a players array.');
+  console.error('The credentials file must contain a players array.');
   process.exit(1);
 }
 

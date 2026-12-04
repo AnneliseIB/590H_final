@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node client.js",
     "start:many": "node start-clients.js",
-    "test": "node --test"
+    "test": "node --test",
+    "experiment": "node run-experiment.js"
   },
   "dependencies": {
     "dotenv": "^18.0.3",

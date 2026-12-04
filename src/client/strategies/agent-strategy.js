@@ -65,9 +65,10 @@ function createAibowersAgentStrategy({
     if (recentEvents.length > MAX_RECENT_EVENTS) recentEvents.shift();
   }
 
-  function recordReport(method, value) {
+  function recordReport(method, ...values) {
     try {
-      runReportLogger[method](value);
+      // Test doubles and older loggers may not implement every method.
+      runReportLogger[method]?.(...values);
     } catch (error) {
       console.error(`Failed to update Bazaar agent report: ${error.message}`);
     }
@@ -122,7 +123,10 @@ function createAibowersAgentStrategy({
     sendClientMessage(message);
     commandsThisTick += 1;
     attemptedCommands.add(commandFingerprint(decision, state.tick));
-    recordReport('recordAttempt', action);
+    recordReport('recordAttempt', action, {
+      requestId,
+      prediction: decision.predicted_acceptance,
+    });
   }
 
   /** Ask the agent about a state; returns undefined after recording a failure. */
@@ -200,6 +204,9 @@ function createAibowersAgentStrategy({
       ...details,
       action: prepared.action,
       reason: `${prepared.reason || ''}${decidedLate}`.trim() || undefined,
+      // Optional theory-of-mind outputs: P(offer accepted) and a model of peers.
+      prediction: prepared.predicted_acceptance,
+      beliefs: prepared.beliefs,
     });
     dispatchDecision(prepared);
   }
@@ -296,6 +303,7 @@ function createAibowersAgentStrategy({
   function onResult(result) {
     if (closed || !state || result.runId !== state.runId) return;
     remember('result', result);
+    recordReport('recordResult', result);
     if (pending?.type !== 'command' || result.requestId !== pending.requestId) return;
     // The server checks the sender first, so while this station is alive the
     // code means the peer in the trade has failed.

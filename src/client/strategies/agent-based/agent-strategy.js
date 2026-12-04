@@ -1,27 +1,31 @@
 const { randomUUID } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
-const { createAgentRunReportLogger } = require('../services/agent-run-report');
+const { createAgentRunReportLogger } = require('../../services/agent-run-report');
 const { createPythonAgentBridge } = require('./python-agent-bridge');
 const { buildBriefing, compactState, parsePeerIds } = require('./agent-briefing');
 const {
+  OFFER_STATUS,
+  RESULT_CODE,
   buildCommandMessage,
-  commandFingerprint,
   commandLimitReached,
+  readinessMessage,
+  stationFailed,
+  syncMessage,
+} = require('../bazaar');
+const {
+  commandFingerprint,
   describeDecision,
   parseDecision,
   prepareDecision,
-  stationFailed,
   validateDecision,
-} = require('./bazaar-actions');
+} = require('./decisions');
 
 const MAX_RECENT_EVENTS = 5;
-const RESULT_CODE_STATION_FAILED = 11;
-const OFFER_STATUS_OPEN = 1;
 
 function incomingOfferIds(snapshot) {
   return new Set((snapshot.offers?.items || [])
     .filter(offer => offer.recipientId === snapshot.self?.stationId
-      && offer.status === OFFER_STATUS_OPEN)
+      && offer.status === OFFER_STATUS.OPEN)
     .map(offer => offer.offerId));
 }
 
@@ -37,6 +41,9 @@ function createAibowersAgentStrategy({
   agentBridge = createPythonAgentBridge(),
   runReportLogger = createAgentRunReportLogger(),
   peerIds = parsePeerIds(process.env.BAZAAR_PEER_IDS),
+  // Optional model of other stations (see peer-model.js). Without one the
+  // agent is the baseline: it sees only the current state and recent events.
+  peerModel,
 }) {
   let state;
   let ready = false;
@@ -75,15 +82,7 @@ function createAibowersAgentStrategy({
   }
 
   function sendReadiness() {
-    sendClientMessage({
-      ready: {
-        type: 1,
-        protocolVersion: '2.0',
-        runId: state.runId,
-        ready: true,
-        snapshotSequence: readinessSequence,
-      },
-    });
+    sendClientMessage(readinessMessage(state.runId, readinessSequence));
   }
 
   function scheduleDecision(event) {
@@ -99,9 +98,7 @@ function createAibowersAgentStrategy({
 
     if (action === 'sync') {
       pending = { type: 'sync', baseSequence: state.snapshotSequence };
-      sendClientMessage({
-        sync: { type: 1, protocolVersion: '2.0', runId: state.runId },
-      });
+      sendClientMessage(syncMessage(state.runId));
       syncedWorldVersions.add(state.worldVersion);
       return;
     }
@@ -137,6 +134,7 @@ function createAibowersAgentStrategy({
       current_state: compactState(sourceState),
       latest_event: event,
       recent_events: recentEvents,
+      ...peerModel?.forPrompt(),
     });
     try {
       const { decision, usage } = await agentBridge.requestDecision(instruction);
@@ -157,7 +155,18 @@ function createAibowersAgentStrategy({
     }
   }
 
-  function handleDecision({ decision, details }, sourceState, isStale) {
+  function handleDecision({ decision, details: modelDetails }, sourceState, isStale) {
+    // Beliefs are the model's latest reading of its peers even when its action
+    // is stale or blocked, so store them before judging the action.
+    const beliefUpdate = peerModel?.applyBeliefUpdates(decision.belief_updates, state.tick);
+    if (beliefUpdate?.rejected.length) {
+      remember('belief_updates_rejected', { reasons: beliefUpdate.rejected });
+    }
+    const details = {
+      ...modelDetails,
+      prediction: decision.predicted_acceptance,
+      beliefs: decision.belief_updates ?? decision.beliefs,
+    };
     // A newer state makes wait or sync moot, and an offer the agent did not
     // see may be better than its choice; the loop asks again in both cases.
     const unseenOffer = isStale && hasUnseenIncomingOffer(sourceState, state);
@@ -204,9 +213,6 @@ function createAibowersAgentStrategy({
       ...details,
       action: prepared.action,
       reason: `${prepared.reason || ''}${decidedLate}`.trim() || undefined,
-      // Optional theory-of-mind outputs: P(offer accepted) and a model of peers.
-      prediction: prepared.predicted_acceptance,
-      beliefs: prepared.beliefs,
     });
     dispatchDecision(prepared);
   }
@@ -265,6 +271,7 @@ function createAibowersAgentStrategy({
       failedPeers.clear();
       stopReported = false;
     }
+    peerModel?.observe(state);
     if (newRun || commandTick !== state.tick) {
       commandTick = state.tick;
       commandsThisTick = 0;
@@ -307,9 +314,10 @@ function createAibowersAgentStrategy({
     if (pending?.type !== 'command' || result.requestId !== pending.requestId) return;
     // The server checks the sender first, so while this station is alive the
     // code means the peer in the trade has failed.
-    if (!result.ok && result.code === RESULT_CODE_STATION_FAILED && pending.peer
+    if (!result.ok && result.code === RESULT_CODE.STATION_FAILED && pending.peer
       && !stationFailed(state)) {
       failedPeers.add(pending.peer);
+      peerModel?.markFailed(pending.peer, state.tick);
       remember('peer_failed', { stationId: pending.peer });
     }
     pending.gotResult = true;

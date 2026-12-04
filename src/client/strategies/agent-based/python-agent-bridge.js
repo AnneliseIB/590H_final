@@ -3,11 +3,15 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const readline = require('node:readline');
 
-const PROJECT_ROOT = path.resolve(__dirname, '../../..');
+const PROJECT_ROOT = path.resolve(__dirname, '../../../..');
 const WORKER_MODULE = 'agents590.bazaar_agent.bazaar_worker';
 
-/** Keep Python process management and its JSON-lines protocol out of the strategy. */
-function createPythonAgentBridge() {
+/**
+ * Keep Python process management and its JSON-lines protocol out of the strategy.
+ * agentKind tells the worker which agent to load (baseline, memory or tom). It
+ * is always set so a stray BAZAAR_AGENT_KIND in the shell cannot change it.
+ */
+function createPythonAgentBridge({ agentKind = 'baseline' } = {}) {
   let child;
   let closed = false;
   let pending;
@@ -23,7 +27,11 @@ function createPythonAgentBridge() {
     const worker = spawn(
       process.env.BAZAAR_UV || 'uv',
       ['run', '--active', 'python', '-u', '-m', WORKER_MODULE],
-      { cwd: PROJECT_ROOT, stdio: ['pipe', 'pipe', 'inherit'] },
+      {
+        cwd: PROJECT_ROOT,
+        env: { ...process.env, BAZAAR_AGENT_KIND: agentKind },
+        stdio: ['pipe', 'pipe', 'inherit'],
+      },
     );
     child = worker;
     const lines = readline.createInterface({ input: worker.stdout });

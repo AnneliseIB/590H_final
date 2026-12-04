@@ -1,11 +1,9 @@
 
-const { createGenerousStrategy } = require('./generous');
-const { createGenerous2Strategy } = require('./generous-2');
-const { createAibowersAgentStrategy } = require('./agent-strategy');
+const { AGENT_CONDITIONS } = require('./agent-based/conditions');
+const { createGenerous2Strategy } = require('./rule-based/generous-2');
 
 const strategies = new Map([
-  ['aibowers-agent', createAibowersAgentStrategy],
-  ['generous', createGenerousStrategy],
+  ...AGENT_CONDITIONS,
   ['generous-2', createGenerous2Strategy],
 ]);
 

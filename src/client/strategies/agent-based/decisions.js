@@ -1,5 +1,18 @@
-const RESOURCE_ID = { water: 1, food: 2, components: 3 };
-const RESOURCE_NAMES = Object.keys(RESOURCE_ID);
+const {
+  OFFER_STATUS,
+  PUBLICATION_STATUS,
+  RESOURCE_ID,
+  RESOURCE_NAMES,
+  committedOutgoing,
+  getOpenOutgoingOffers,
+  hasSafeInventory,
+  isValidBundle,
+  resourceName,
+  sameBundle,
+  total,
+} = require('../bazaar');
+
+// Turning the model's decisions into commands the server will accept.
 
 function parseDecision(output) {
   const decision = typeof output === 'string' ? JSON.parse(output) : output;
@@ -28,25 +41,29 @@ function prepareDecision(decision, state) {
   return { ...decision, expires_tick: Math.min(tick + maxTtl, finalTick) };
 }
 
-/** A station at zero health, or one that has failed before, can never trade again. */
-function stationFailed(state) {
-  return Boolean(state.self?.failedOnce) || state.self?.health === 0;
-}
-
-function commandLimitReached(state, commandsThisTick) {
-  const limit = state.rules?.newCommandsPerStationPerTick;
-  return Number.isSafeInteger(limit) && commandsThisTick >= limit;
+/**
+ * The command a decision describes, without the reason or the agent's own
+ * metadata (beliefs and predictions), which never reach the server.
+ */
+function commandFields(decision) {
+  const {
+    reason: _reason,
+    belief_updates: _beliefUpdates,
+    beliefs: _beliefs,
+    predicted_acceptance: _predictedAcceptance,
+    ...command
+  } = decision;
+  return command;
 }
 
 function describeDecision(decision) {
-  const { reason: _reason, action, ...details } = decision;
+  const { action, ...details } = commandFields(decision);
   const text = `${action} ${stableJson(details)}`;
   return text.length > 240 ? `${text.slice(0, 237)}...` : text;
 }
 
 function commandFingerprint(decision, tick) {
-  const { reason: _reason, ...command } = decision;
-  return `${tick}:${stableJson(command)}`;
+  return `${tick}:${stableJson(commandFields(decision))}`;
 }
 
 /**
@@ -96,7 +113,8 @@ function validateAdvertisement(decision, state, tick) {
     return 'An advertisement must sell or seek at least one resource.';
   }
   const active = (state.advertisements?.items || []).find(ad =>
-    ad.stationId === state.self?.stationId && ad.status === 1 && ad.expiresTick > tick + 1);
+    ad.stationId === state.self?.stationId && ad.status === PUBLICATION_STATUS.ACTIVE
+    && ad.expiresTick > tick + 1);
   if (active && sameResources(active.selling?.items, decision.selling)
     && sameResources(active.seeking?.items, decision.seeking)) {
     return 'The station already has this active advertisement.';
@@ -145,8 +163,8 @@ function validateAcceptance(decision, state, tick, failedPeers) {
     return 'Accept decision requires a non-empty offer_id.';
   }
   const offer = (state.offers?.items || []).find(item =>
-    item.offerId === decision.offer_id && item.status === 1 && item.expiresTick > tick
-    && item.recipientId === state.self?.stationId);
+    item.offerId === decision.offer_id && item.status === OFFER_STATUS.OPEN
+    && item.expiresTick > tick && item.recipientId === state.self?.stationId);
   if (!offer) return 'The offer is not open and addressed to this station.';
   if (failedPeers.has(offer.proposerId)) {
     return `${offer.proposerId} has failed and can no longer trade.`;
@@ -172,41 +190,11 @@ function validateWithdrawal(decision, state, tick) {
   const selfId = state.self?.stationId;
   const ownAd = (state.advertisements?.items || []).some(item =>
     item.advertisementId === decision.object_id && item.stationId === selfId
-    && item.status === 1 && item.expiresTick > tick);
+    && item.status === PUBLICATION_STATUS.ACTIVE && item.expiresTick > tick);
   const ownOffer = getOpenOutgoingOffers(state, tick)
     .some(offer => offer.offerId === decision.object_id);
   return ownAd || ownOffer ? undefined
     : 'The object is not an active advertisement or open offer of this station.';
-}
-
-function buildCommandMessage(decision, state, requestId) {
-  const envelope = {
-    type: 1,
-    protocolVersion: '2.0',
-    runId: state.runId,
-    requestId,
-  };
-  switch (decision.action) {
-    case 'advertise':
-      return { advertise: { ...envelope, body: {
-        selling: { items: decision.selling.map(resource => RESOURCE_ID[resource]) },
-        seeking: { items: decision.seeking.map(resource => RESOURCE_ID[resource]) },
-        expiresTick: decision.expires_tick,
-      } } };
-    case 'offer':
-      return { offer: { ...envelope, body: {
-        recipientId: decision.recipient_id,
-        give: decision.give,
-        receive: decision.receive,
-        expiresTick: decision.expires_tick,
-      } } };
-    case 'accept':
-      return { accept: { ...envelope, body: { offerId: decision.offer_id } } };
-    case 'withdraw':
-      return { withdraw: { ...envelope, body: { objectId: decision.object_id } } };
-    default:
-      throw new Error(`Cannot build a command for action ${decision.action}.`);
-  }
 }
 
 function isResourceList(resources) {
@@ -215,43 +203,10 @@ function isResourceList(resources) {
     && new Set(resources).size === resources.length;
 }
 
-function isValidBundle(bundle) {
-  return Boolean(bundle && typeof bundle === 'object' && !Array.isArray(bundle)
-    && Object.keys(bundle).length === RESOURCE_NAMES.length
-    && RESOURCE_NAMES.every(resource =>
-      Number.isSafeInteger(bundle[resource]) && bundle[resource] >= 0));
-}
-
-function hasSafeInventory(inventory) {
-  return Boolean(inventory && RESOURCE_NAMES.every(resource =>
-    Number.isSafeInteger(inventory[resource]) && inventory[resource] >= 0));
-}
-
-function getOpenOutgoingOffers(state, tick) {
-  return (state.offers?.items || []).filter(offer =>
-    offer.proposerId === state.self?.stationId && offer.status === 1 && offer.expiresTick > tick);
-}
-
-function committedOutgoing(offers) {
-  return Object.fromEntries(RESOURCE_NAMES.map(resource => [
-    resource,
-    offers.reduce((sum, offer) => sum + (offer.give?.[resource] || 0), 0),
-  ]));
-}
-
-function total(bundle) {
-  return RESOURCE_NAMES.reduce((sum, resource) => sum + bundle[resource], 0);
-}
-
-function sameBundle(left, right) {
-  return RESOURCE_NAMES.every(resource => left?.[resource] === right?.[resource]);
-}
-
+/** Compare an advertisement's resources (IDs or names) with a list of names. */
 function sameResources(left, right) {
   if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
-  const nameFor = resource => typeof resource === 'number'
-    ? RESOURCE_NAMES.find(name => RESOURCE_ID[name] === resource)
-    : resource;
+  const nameFor = resource => typeof resource === 'number' ? resourceName(resource) : resource;
   return left.map(nameFor).every(resource => right.includes(resource));
 }
 
@@ -265,17 +220,9 @@ function stableJson(value) {
 }
 
 module.exports = {
-  RESOURCE_ID,
-  RESOURCE_NAMES,
-  buildCommandMessage,
   commandFingerprint,
-  commandLimitReached,
-  committedOutgoing,
   describeDecision,
-  getOpenOutgoingOffers,
-  isValidBundle,
   parseDecision,
   prepareDecision,
-  stationFailed,
   validateDecision,
 };

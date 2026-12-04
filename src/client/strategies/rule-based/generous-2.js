@@ -1,15 +1,24 @@
 const { randomUUID } = require('node:crypto');
+const {
+  OFFER_STATUS,
+  PHASE,
+  PUBLICATION_STATUS,
+  RESOURCE_ID,
+  RESOURCE_NAMES,
+  RESULT_CODE,
+  commandMessage,
+  readinessMessage,
+  total,
+  zeroBundle,
+} = require('../bazaar');
 
-const RESOURCES = [1, 2, 3];
-const FIELD = { 1: 'water', 2: 'food', 3: 'components' };
+// This strategy works in numeric resource IDs, as the wire format does.
+const RESOURCES = RESOURCE_NAMES.map(name => RESOURCE_ID[name]);
+const FIELD = Object.fromEntries(RESOURCE_NAMES.map(name => [RESOURCE_ID[name], name]));
 const DEFAULT_RESERVE_TICKS = 15;
 const ADVERTISEMENT_HORIZON_TICKS = 3;
 const TRADE_BATCH_CAP = 6;
 const OFFER_SAFETY_TICKS = 2;
-/** Create a fresh resource bundle with no units assigned. */
-const emptyBundle = () => ({ water: 0, food: 0, components: 0 });
-/** Sum all resource quantities in a bundle, for example to detect free gifts. */
-const total = bundle => RESOURCES.reduce((sum, id) => sum + bundle[FIELD[id]], 0);
 /** Compare resource ID lists without depending on their ordering. */
 const sameItems = (left, right) => {
   const normalizedLeft = [...left].sort((a, b) => a - b);
@@ -57,7 +66,7 @@ function createGenerous2Strategy({ sendClientMessage, reserveTicks = DEFAULT_RES
       const field = FIELD[id];
       bundle[field] = self.upkeepPerTick[field] * reserveTicks;
       return bundle;
-    }, emptyBundle());
+    }, zeroBundle());
   }
 
   /**
@@ -92,7 +101,7 @@ function createGenerous2Strategy({ sendClientMessage, reserveTicks = DEFAULT_RES
   function maybeAdvertise(self, tick, reserve) {
     const plan = advertisementPlan(self, reserve);
     const active = state.advertisements.items.find(ad => ad.stationId === self.stationId
-      && ad.status === 1 && ad.expiresTick > tick);
+      && ad.status === PUBLICATION_STATUS.ACTIVE && ad.expiresTick > tick);
     const ttl = Math.min(12, state.rules.maxPublicationTtlTicks ?? 12);
     if (ttl < 1 || (!plan.selling.length && !plan.seeking.length)) return false;
     const unchanged = active
@@ -120,13 +129,7 @@ function createGenerous2Strategy({ sendClientMessage, reserveTicks = DEFAULT_RES
     attempted.add(key);
     commandsThisTick += 1;
     pending = { requestId: randomUUID(), resultReceived: false };
-    sendClientMessage({ [kind]: {
-      type: 1,
-      protocolVersion: '2.0',
-      runId: state.runId,
-      requestId: pending.requestId,
-      body,
-    } });
+    sendClientMessage(commandMessage(kind, state.runId, pending.requestId, body));
   }
 
   /** Accept offers that replenish resources running low without spending
@@ -174,7 +177,7 @@ function createGenerous2Strategy({ sendClientMessage, reserveTicks = DEFAULT_RES
       || state.rules.maxOpenOutgoingOffers < 1 || state.rules.maxOfferTtlTicks < 1) return false;
 
     const peers = state.advertisements.items
-      .filter(ad => ad.stationId !== self.stationId && ad.status === 1 && ad.expiresTick > tick
+      .filter(ad => ad.stationId !== self.stationId && ad.status === PUBLICATION_STATUS.ACTIVE && ad.expiresTick > tick
         && ad.seeking.items.includes(specialty))
       .sort((a, b) => (giftCounts.get(a.stationId) || 0)
         - (giftCounts.get(b.stationId) || 0)
@@ -184,7 +187,7 @@ function createGenerous2Strategy({ sendClientMessage, reserveTicks = DEFAULT_RES
 
     const key = `specialty-gift:${recipient.stationId}:${specialty}:${self.inventory[field] - threshold}`;
     if (attempted.has(key)) return false;
-    const give = emptyBundle();
+    const give = zeroBundle();
     give[field] = self.inventory[field] - threshold
       - self.upkeepPerTick[field] * OFFER_SAFETY_TICKS;
     if (give[field] < 1) return false;
@@ -192,7 +195,7 @@ function createGenerous2Strategy({ sendClientMessage, reserveTicks = DEFAULT_RES
     command('offer', {
       recipientId: recipient.stationId,
       give,
-      receive: emptyBundle(),
+      receive: zeroBundle(),
       expiresTick: tick + Math.min(2, state.rules.maxOfferTtlTicks),
     }, key);
     return true;
@@ -205,7 +208,7 @@ function createGenerous2Strategy({ sendClientMessage, reserveTicks = DEFAULT_RES
     if (open.some(offer => offer.proposerId === self.stationId)) return false;
     const candidates = [];
     for (const ad of state.advertisements.items) {
-      if (ad.stationId === self.stationId || ad.status !== 1 || ad.expiresTick <= tick) continue;
+      if (ad.stationId === self.stationId || ad.status !== PUBLICATION_STATUS.ACTIVE || ad.expiresTick <= tick) continue;
       for (const receive of needs(self, reserve)) {
         if (!ad.selling.items.includes(receive)) continue;
         for (const give of RESOURCES) {
@@ -229,8 +232,8 @@ function createGenerous2Strategy({ sendClientMessage, reserveTicks = DEFAULT_RES
       || b.quantity - a.quantity);
     const best = candidates[0];
     if (!best || state.rules.maxOpenOutgoingOffers < 1 || state.rules.maxOfferTtlTicks < 1) return false;
-    const give = emptyBundle();
-    const receive = emptyBundle();
+    const give = zeroBundle();
+    const receive = zeroBundle();
     give[FIELD[best.give]] = 2 * best.quantity;
     receive[FIELD[best.receive]] = best.quantity;
     command('offer', {
@@ -247,11 +250,11 @@ function createGenerous2Strategy({ sendClientMessage, reserveTicks = DEFAULT_RES
    * per-tick command limit.
    */
   function decide() {
-    if (!ready || stopped || pending || state.phase !== 2
+    if (!ready || stopped || pending || state.phase !== PHASE.RUNNING
       || state.self.failedOnce || state.self.health === 0) return;
     if (commandsThisTick >= state.rules.newCommandsPerStationPerTick) return;
     const { self, tick } = state;
-    const open = state.offers.items.filter(offer => offer.status === 1 && offer.expiresTick > tick);
+    const open = state.offers.items.filter(offer => offer.status === OFFER_STATUS.OPEN && offer.expiresTick > tick);
     const incoming = open.filter(offer => offer.recipientId === self.stationId);
     const reserve = reserveFor(self);
     // Offers do not reserve stock on the server; protect outstanding promises.
@@ -292,13 +295,7 @@ function createGenerous2Strategy({ sendClientMessage, reserveTicks = DEFAULT_RES
     if (pending?.resultReceived) pending = undefined;
     if (readinessSequence === undefined) {
       readinessSequence = state.snapshotSequence;
-      sendClientMessage({ ready: {
-        type: 1,
-        protocolVersion: '2.0',
-        runId: state.runId,
-        ready: true,
-        snapshotSequence: readinessSequence,
-      } });
+      sendClientMessage(readinessMessage(state.runId, readinessSequence));
       return;
     }
     decide();
@@ -328,8 +325,8 @@ function createGenerous2Strategy({ sendClientMessage, reserveTicks = DEFAULT_RES
     pending.resultReceived = true;
     if (!result.ok) {
       console.warn(`Generous-2 command rejected: ${result.code}`);
-      if (result.code === 11) stopped = true;
-      if (result.code === 4) commandsThisTick = state.rules.newCommandsPerStationPerTick;
+      if (result.code === RESULT_CODE.STATION_FAILED) stopped = true;
+      if (result.code === RESULT_CODE.RATE_LIMITED) commandsThisTick = state.rules.newCommandsPerStationPerTick;
     }
   }
 

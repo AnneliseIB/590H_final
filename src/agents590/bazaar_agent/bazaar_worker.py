@@ -29,7 +29,9 @@ def create_agent(kind: str | None) -> BazaarAgent:
     return agent_class()
 
 
-async def _handle_request(agent: BazaarAgent, line: str) -> dict[str, object]:
+async def handle_request(
+    agent: BazaarAgent, line: str, kind: str = "baseline"
+) -> dict[str, object]:
     request_id: object = None
     try:
         request: object = json.loads(line)
@@ -50,12 +52,13 @@ async def _handle_request(agent: BazaarAgent, line: str) -> dict[str, object]:
     if model is not None and not isinstance(model, str):
         return {"id": request_id, "error": "Worker model must be a string or null."}
 
+    context = RunContext(cwd=Path(cwd), model=model)
     try:
-        decision, usage = await agent.run_with_metrics(
-            instruction,
-            RunContext(cwd=Path(cwd), model=model),
-        )
-        return {"id": request_id, "decision": decision, "usage": usage}
+        decision, usage = await agent.run_with_metrics(instruction, context)
+        settings = agent.provider_settings(context)
+        # The client records which configuration produced each run.
+        info = {"kind": kind, **agent.describe(settings.model)}
+        return {"id": request_id, "decision": decision, "usage": usage, "agent": info}
     except Exception as error:
         return {"id": request_id, "error": f"{type(error).__name__}: {error}"}
 
@@ -63,14 +66,15 @@ async def _handle_request(agent: BazaarAgent, line: str) -> dict[str, object]:
 async def main() -> None:
     """Handle requests sequentially and keep stdout reserved for JSON responses."""
     try:
-        agent = create_agent(os.environ.get("BAZAAR_AGENT_KIND"))
+        kind = os.environ.get("BAZAAR_AGENT_KIND") or "baseline"
+        agent = create_agent(kind)
     except ValueError as error:
         # Fail at startup: the bridge reports the exit to the strategy.
         print(error, file=sys.stderr)
         raise SystemExit(2) from error
     try:
         for line in sys.stdin:
-            response = await _handle_request(agent, line)
+            response = await handle_request(agent, line, kind)
             print(json.dumps(response, separators=(",", ":")), flush=True)
     finally:
         await agent.close()

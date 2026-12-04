@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { columnChart, legend, lineChart, niceMax, stackedBarChart } = require('./report-charts');
+const { PHASE } = require('../strategies/bazaar/constants');
 
 const LOCK_WAIT = new Int32Array(new SharedArrayBuffer(4));
 const LOCK_TIMEOUT_MS = 10000;
@@ -196,9 +197,31 @@ function serializeBeliefs(beliefs) {
   return text.length > MAX_BELIEF_LENGTH ? `${text.slice(0, MAX_BELIEF_LENGTH - 3)}...` : text;
 }
 
+/**
+ * The experiment a run belongs to, from BAZAAR_EXPERIMENT_ID and
+ * BAZAAR_EXPERIMENT_REPEAT, so results can be grouped without guessing.
+ */
+function experimentFromEnv(env = process.env) {
+  const id = env.BAZAAR_EXPERIMENT_ID?.trim();
+  if (!id) return null;
+  const repeat = Number(env.BAZAAR_EXPERIMENT_REPEAT);
+  return { id, repeat: Number.isSafeInteger(repeat) ? repeat : null };
+}
+
+// Configuration fields that must match for two stations to share a condition.
+const AGENT_CONFIG_FIELDS = [
+  'kind', 'agent_class', 'model', 'reasoning_effort', 'max_output_tokens',
+  'request_timeout_seconds', 'instructions_sha256', 'tools_sha256',
+];
+
+function agentConfigKey(agent) {
+  return agent ? JSON.stringify(AGENT_CONFIG_FIELDS.map(field => agent[field] ?? null)) : null;
+}
+
 function createAgentRunReportLogger({
   directory = process.env.BAZAAR_AGENT_REPORT_DIR || path.resolve(__dirname, '../logs'),
   agentLabel = process.env.BAZAAR_AGENT_LABEL || 'aibowers-agent',
+  experiment = experimentFromEnv(),
   writeConsole = line => console.log(line),
 } = {}) {
   const reportRoot = path.resolve(directory);
@@ -214,6 +237,9 @@ function createAgentRunReportLogger({
       runId,
       stationId,
       agentLabel,
+      experiment,
+      // The model configuration, reported by the agent with its first decision.
+      agent: null,
       runDirectory,
       clientDirectory,
       filePath: path.join(runDirectory, 'index.html'),
@@ -243,6 +269,8 @@ function createAgentRunReportLogger({
       runId: report.runId,
       stationId: report.stationId,
       agentLabel: report.agentLabel,
+      experiment: report.experiment,
+      agent: report.agent,
       startedAt: report.startedAt,
       updatedAt: new Date().toISOString(),
       inputTokens: report.inputTokens,
@@ -276,6 +304,7 @@ function createAgentRunReportLogger({
     report.attemptedTransactions += saved.attemptedTransactions;
     report.rules = { ...saved.rules, ...report.rules };
     report.final ??= saved.final ?? null;
+    report.agent ??= saved.agent ?? null;
     report.advertisements = new Map(
       mergeActivity(saved.advertisements || [], [...report.advertisements.values()])
         .map(entry => [entry.id, entry]),
@@ -358,6 +387,7 @@ function createAgentRunReportLogger({
     return {
       stationId: id,
       agentLabel: client.agentLabel || 'unknown',
+      agent: client.agent ?? null,
       survived: !(final.failedOnce || final.health === 0),
       firstFailureTick: final.firstFailureTick ?? null,
       lastTick: final.tick ?? null,
@@ -458,6 +488,8 @@ function createAgentRunReportLogger({
     const resolvedOffers = offerList.filter(offer => offer.status !== 'open');
     const outcome = clientReports.map(client => client.final?.outcome).find(Boolean) || null;
     const stationMetricsList = clients.map(client => client.metrics);
+    const experiment = clientReports.map(client => client.experiment).find(Boolean) ?? null;
+    const agentConfigs = new Set(stationMetricsList.map(metrics => agentConfigKey(metrics.agent)));
 
     return {
       clients,
@@ -478,7 +510,19 @@ function createAgentRunReportLogger({
         runId: report.runId,
         updatedAt,
         agentLabels: [...new Set(stationMetricsList.map(metrics => metrics.agentLabel))],
+        experiment,
         rules,
+        // Whether this run can stand for one condition: every station ran the
+        // same strategy and model configuration, all in the same experiment,
+        // and every station saw the final tick.
+        validity: {
+          finished: clientReports.length > 0
+            && clientReports.every(client => client.final?.phase === PHASE.FINISHED),
+          sameAgentLabel: new Set(stationMetricsList.map(metrics => metrics.agentLabel)).size === 1,
+          sameAgentConfig: agentConfigs.size === 1 && !agentConfigs.has(null),
+          sameExperiment: new Set(clientReports
+            .map(client => JSON.stringify(client.experiment ?? null))).size === 1,
+        },
         collective: {
           stations: clients.length,
           stationsSurvived: stationMetricsList.filter(metrics => metrics.survived).length,
@@ -775,8 +819,12 @@ ${renderComparisonTable(aggregate)}</section>
   function recordState(state) {
     const self = state.self;
     const rules = state.rules || {};
-    if (Number.isSafeInteger(rules.durationTicks)) report.rules.durationTicks = rules.durationTicks;
-    if (Number.isSafeInteger(rules.maxHealth)) report.rules.maxHealth = rules.maxHealth;
+    // Keep every scalar rule; rulesVersion names the server's scenario.
+    for (const [name, value] of Object.entries(rules)) {
+      if (Number.isSafeInteger(value) || (typeof value === 'string' && value)) {
+        report.rules[name] = value;
+      }
+    }
     if (!self || !Number.isSafeInteger(state.tick)) return;
     report.lastTick = state.tick;
     // Keep the newest snapshot for each tick; commands can change state mid-tick.
@@ -905,6 +953,14 @@ ${renderComparisonTable(aggregate)}</section>
       save();
     },
 
+    /** The agent's model configuration; saved only when it changes. */
+    recordAgentInfo(info) {
+      if (!report || !info || typeof info !== 'object') return;
+      if (agentConfigKey(info) === agentConfigKey(report.agent)) return;
+      report.agent = { ...info };
+      save();
+    },
+
     recordAttempt(action, { requestId, prediction } = {}) {
       if (!report) throw new Error('Cannot record a transaction attempt before the first state snapshot.');
       if (action === 'offer' || action === 'accept') report.attemptedTransactions += 1;
@@ -936,4 +992,4 @@ ${renderComparisonTable(aggregate)}</section>
   };
 }
 
-module.exports = { createAgentRunReportLogger };
+module.exports = { createAgentRunReportLogger, experimentFromEnv };

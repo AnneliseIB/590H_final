@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from agents590.bazaar_agent import BAZAAR_TOOLS, DECISION_INSTRUCTIONS, BazaarAgent
-from agents590.bazaar_agent.bazaar_worker import create_agent
+from agents590.bazaar_agent.bazaar_worker import create_agent, handle_request
 from agents590.bazaar_tom_agent import TOM_INSTRUCTIONS, TOM_TOOLS, TomBazaarAgent
 from agents590.contracts import RunContext
 from agents590.provider import UNCOpenAISettings
@@ -142,3 +142,30 @@ def test_worker_creates_the_agent_for_its_kind(
 def test_worker_rejects_an_unknown_kind() -> None:
     with pytest.raises(ValueError, match="Unknown BAZAAR_AGENT_KIND 'oracle'"):
         create_agent("oracle")
+
+
+def test_describe_identifies_each_condition_by_its_prompt_and_tools() -> None:
+    baseline = BazaarAgent().describe("test-deployment")
+    tom = TomBazaarAgent().describe("test-deployment")
+
+    assert baseline["agent_class"] == "BazaarAgent"
+    assert baseline["model"] == "test-deployment"
+    assert baseline["reasoning_effort"] == BazaarAgent.REASONING_EFFORT
+    assert baseline["request_timeout_seconds"] == BazaarAgent.REQUEST_TIMEOUT_SECONDS
+    assert baseline["instructions_sha256"] != tom["instructions_sha256"]
+    assert baseline["tools_sha256"] != tom["tools_sha256"]
+    assert BazaarAgent().describe("test-deployment") == baseline
+
+
+def test_worker_reports_the_agent_configuration_with_each_decision(tmp_path: Path) -> None:
+    agent = TomBazaarAgent()
+    agent.run_with_metrics = AsyncMock(return_value=('{"action":"wait"}', None))
+    agent.provider_settings = Mock(
+        return_value=UNCOpenAISettings(api_key="test-key", model="test-deployment")
+    )
+    line = json.dumps({"id": "r1", "instruction": "state", "cwd": str(tmp_path), "model": None})
+
+    response = asyncio.run(handle_request(agent, line, "tom"))
+
+    assert response["decision"] == '{"action":"wait"}'
+    assert response["agent"] == {"kind": "tom", **agent.describe("test-deployment")}

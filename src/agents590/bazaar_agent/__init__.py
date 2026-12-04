@@ -1,3 +1,4 @@
+import hashlib
 import json
 from typing import ClassVar, cast
 
@@ -186,6 +187,23 @@ class BazaarAgent:
 
     def __init__(self) -> None:
         self._client: AsyncOpenAI | None = None
+
+    def describe(self, model: str) -> dict[str, object]:
+        """The settings that define this condition, recorded with every run.
+
+        The hashes change whenever the prompt or the tools do, so runs made
+        with different versions are never pooled by mistake.
+        """
+        tools_json = json.dumps(self.TOOLS, sort_keys=True, separators=(",", ":"))
+        return {
+            "agent_class": type(self).__name__,
+            "model": model,
+            "reasoning_effort": self.REASONING_EFFORT,
+            "max_output_tokens": self.MAX_OUTPUT_TOKENS,
+            "request_timeout_seconds": self.REQUEST_TIMEOUT_SECONDS,
+            "instructions_sha256": hashlib.sha256(self.INSTRUCTIONS.encode()).hexdigest()[:12],
+            "tools_sha256": hashlib.sha256(tools_json.encode()).hexdigest()[:12],
+        }
 
     def provider_settings(self, context: RunContext) -> UNCOpenAISettings:
         """Prefer the per-run model to the environment's configured deployment."""

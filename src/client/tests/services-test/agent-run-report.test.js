@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createAgentRunReportLogger } = require('../../services/agent-run-report');
+const { createAgentRunReportLogger, experimentFromEnv } = require('../../services/agent-run-report');
 
 test('combines client activity and metrics into one escaped HTML report per run', t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bazaar-agent-report-'));
@@ -188,4 +188,52 @@ test('records state history, offer outcomes and predictions for agent comparison
   assert.match(html, /aria-label="Successful trades per tick"/);
   assert.match(html, /aria-label="P01 inventory by tick"/);
   assert.match(html, /P\(accept\) 0\.80; \{&quot;P02&quot;:&quot;short on water&quot;\}/);
+});
+
+test('labels a run with its experiment, agent configuration and scenario', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bazaar-agent-report-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const experiment = experimentFromEnv({ BAZAAR_EXPERIMENT_ID: 'tom-vs-base', BAZAAR_EXPERIMENT_REPEAT: '3' });
+  assert.deepEqual(experiment, { id: 'tom-vs-base', repeat: 3 });
+  assert.equal(experimentFromEnv({}), null);
+
+  const agent = { kind: 'tom', model: 'test-deployment', reasoning_effort: 'low',
+    instructions_sha256: 'abc', tools_sha256: 'def' };
+  const rules = { rulesVersion: 'demo-1+calibration@0123456789ab', durationTicks: 2, tickDurationMs: 5000 };
+  const station = (stationId, phase) => ({
+    runId: 'run-3', tick: 2, phase, rules, self: { stationId, health: 90 },
+  });
+  for (const stationId of ['P01', 'P02']) {
+    const logger = createAgentRunReportLogger({
+      directory, agentLabel: 'tom-agent', experiment, writeConsole() {},
+    });
+    logger.recordSnapshot(station(stationId, 2));
+    logger.recordAgentInfo(agent);
+    logger.recordSnapshot({ ...station(stationId, 4), snapshotSequence: 2 });
+  }
+
+  const metrics = JSON.parse(fs.readFileSync(path.join(directory, 'run-3', 'metrics.json'), 'utf8'));
+  assert.deepEqual(metrics.experiment, experiment);
+  assert.equal(metrics.rules.rulesVersion, rules.rulesVersion);
+  assert.equal(metrics.rules.tickDurationMs, 5000);
+  assert.deepEqual(metrics.stations.map(entry => entry.agent), [agent, agent]);
+  assert.deepEqual(metrics.validity, {
+    finished: true, sameAgentLabel: true, sameAgentConfig: true, sameExperiment: true,
+  });
+});
+
+test('marks a run invalid when stations differ in configuration or did not finish', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bazaar-agent-report-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const configs = [{ kind: 'tom', model: 'a' }, { kind: 'tom', model: 'b' }];
+  ['P01', 'P02'].forEach((stationId, index) => {
+    const logger = createAgentRunReportLogger({ directory, experiment: null, writeConsole() {} });
+    logger.recordSnapshot({ runId: 'run-4', tick: 1, phase: index ? 4 : 2, self: { stationId } });
+    logger.recordAgentInfo(configs[index]);
+  });
+
+  const metrics = JSON.parse(fs.readFileSync(path.join(directory, 'run-4', 'metrics.json'), 'utf8'));
+  assert.equal(metrics.validity.finished, false);
+  assert.equal(metrics.validity.sameAgentConfig, false);
+  assert.equal(metrics.validity.sameAgentLabel, true);
 });

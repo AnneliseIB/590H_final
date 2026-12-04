@@ -5,6 +5,7 @@ const { createPythonAgentBridge } = require('./python-agent-bridge');
 const { buildBriefing, compactState, parsePeerIds } = require('./agent-briefing');
 const {
   OFFER_STATUS,
+  PHASE,
   RESULT_CODE,
   buildCommandMessage,
   commandLimitReached,
@@ -33,6 +34,11 @@ function incomingOfferIds(snapshot) {
 function hasUnseenIncomingOffer(sourceState, currentState) {
   const seen = incomingOfferIds(sourceState);
   return [...incomingOfferIds(currentState)].some(id => !seen.has(id));
+}
+
+/** The run is over: the server rejects every command from here on. */
+function runEnded(state) {
+  return state.phase === PHASE.FINISHED || state.phase === PHASE.ABORTED;
 }
 
 function createAibowersAgentStrategy({
@@ -137,8 +143,9 @@ function createAibowersAgentStrategy({
       ...peerModel?.forPrompt(),
     });
     try {
-      const { decision, usage } = await agentBridge.requestDecision(instruction);
+      const { decision, usage, agent } = await agentBridge.requestDecision(instruction);
       const responseTimeMs = performance.now() - startedAt;
+      if (agent) recordReport('recordAgentInfo', agent);
       return {
         decision: parseDecision(decision),
         details: { usage, responseTimeMs, tick: sourceState.tick },
@@ -222,6 +229,10 @@ function createAibowersAgentStrategy({
     processing = true;
     try {
       while (!closed && !pending && ready && handledVersion < eventVersion) {
+        if (runEnded(state)) {
+          handledVersion = eventVersion;
+          break;
+        }
         // A failed station's commands all return STATION_FAILED, so stop
         // spending model calls on it.
         if (stationFailed(state)) {

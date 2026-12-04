@@ -55,7 +55,8 @@ function createPythonAgentBridge({ agentKind = 'baseline' } = {}) {
       } else {
         const request = pending;
         pending = undefined;
-        request.resolve({ decision: response.decision, usage: response.usage });
+        // agent is the worker's model configuration, recorded with the run.
+        request.resolve({ decision: response.decision, usage: response.usage, agent: response.agent });
       }
     });
     worker.on('error', error => {

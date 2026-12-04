@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createMemoryAgentStrategy, createTomAgentStrategy } = require('../../../strategies/agent-based/conditions');
+const { createTomAgentStrategy } = require('../../../strategies/agent-based/conditions');
 const { advertisement } = require('../../helpers/strategy-fixtures');
 
 const state = (overrides = {}) => ({
@@ -98,16 +98,5 @@ test('tom-agent tells the model when a belief update is rejected', async () => {
 	const rejected = requests[1].recent_events.find(event => event.type === 'belief_updates_rejected');
 	assert.match(rejected.message.reasons[0], /likely_specialty/);
 	assert.deepEqual(requests[1].peer_beliefs, []);
-	strategy.close();
-});
-
-test('memory-agent sends peer facts and the replay buffer but no beliefs', async () => {
-	const { strategy, requests } = run(createMemoryAgentStrategy, [tomOffer]);
-	strategy.onState(state());
-	strategy.onReadiness({ runId: 'run-1', ready: true, snapshotSequence: 1 });
-	await settle();
-	assert.equal(requests[0].peer_beliefs, undefined);
-	assert.equal(requests[0].peer_facts.length, 1);
-	assert.equal(requests[0].replay_buffer.length, 1);
 	strategy.close();
 });

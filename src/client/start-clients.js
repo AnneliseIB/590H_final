@@ -62,6 +62,9 @@ if (values.strategy) {
 
 const clients = [];
 let shuttingDown = false;
+// The server directory lists every configured station, including ones with no
+// client; tell each agent which peers can actually respond to offers.
+const peerIds = selectedPlayers.slice(0, count).map(player => player.station_id).join(',');
 
 function stopClients(signal) {
   if (shuttingDown) {
@@ -85,6 +88,7 @@ for (let index = 0; index < count; index += 1) {
       ...process.env,
       BAZAAR_STATION_ID: player.station_id,
       BAZAAR_ACCESS_TOKEN: player.token,
+      BAZAAR_PEER_IDS: process.env.BAZAAR_PEER_IDS || peerIds,
     },
     stdio: 'inherit',
   });

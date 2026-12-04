@@ -7,7 +7,7 @@ for (const name of getStrategyNames()) {
 	test(`${name} satisfies the shared strategy contract`, () => {
 		const strategyOptions = name === 'aibowers-agent' ? {
 			agentBridge: {
-				requestDecision: async () => ({ action: 'wait' }),
+				requestDecision: async () => ({ decision: '{"action":"wait"}' }),
 				close() {},
 			},
 			runReportLogger: {

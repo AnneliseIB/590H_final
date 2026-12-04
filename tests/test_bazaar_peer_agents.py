@@ -1,0 +1,144 @@
+"""Tests for the memory-only and theory-of-mind Bazaar agents."""
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from agents590.bazaar_agent import BAZAAR_TOOLS, DECISION_INSTRUCTIONS, BazaarAgent
+from agents590.bazaar_agent.bazaar_worker import create_agent
+from agents590.bazaar_tom_agent import TOM_INSTRUCTIONS, TOM_TOOLS, TomBazaarAgent
+from agents590.contracts import RunContext
+from agents590.provider import UNCOpenAISettings
+
+OFFER_ARGUMENTS: dict[str, object] = {
+    "recipient_id": "P02",
+    "give": {"water": 2, "food": 0, "components": 0},
+    "receive": {"water": 0, "food": 1, "components": 0},
+    "reason": "P02 seeks water and sells food.",
+    "predicted_acceptance": 0.7,
+    "belief_updates": [
+        {
+            "station_id": "P02",
+            "likely_specialty": "food",
+            "likely_needs": ["water"],
+            "cooperativeness": None,
+            "confidence": 0.6,
+            "acceptance_terms": None,
+            "evidence": "Advertises food; asked for water twice.",
+        }
+    ],
+}
+
+
+def _agent_with_reply(agent: BazaarAgent, name: str, arguments: dict[str, object]) -> Mock:
+    agent.provider_settings = Mock(
+        return_value=UNCOpenAISettings(api_key="test-key", model="test-deployment")
+    )
+    client = Mock()
+    client.responses.create = AsyncMock(
+        return_value=SimpleNamespace(
+            output=[
+                SimpleNamespace(type="function_call", name=name, arguments=json.dumps(arguments))
+            ],
+            usage=None,
+        )
+    )
+    agent._client = client  # pyright: ignore[reportPrivateUsage]
+    return client
+
+
+def _tools_by_name(tools: list[object]) -> dict[str, dict[str, object]]:
+    return {cast(str, tool["name"]): tool for tool in cast(list[dict[str, object]], tools)}
+
+
+def _assert_strict(schema: dict[str, object], path: str) -> None:
+    """Strict function tools need every property required and no extra ones."""
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        fields = cast(dict[str, dict[str, object]], properties)
+        assert sorted(cast(list[str], schema["required"])) == sorted(fields), path
+        assert schema["additionalProperties"] is False, path
+        for name, child in fields.items():
+            _assert_strict(child, f"{path}.{name}")
+    items = schema.get("items")
+    if isinstance(items, dict):
+        _assert_strict(cast(dict[str, object], items), f"{path}[]")
+    enum = schema.get("enum")
+    if isinstance(enum, list) and isinstance(schema.get("type"), list):
+        assert None in enum, f"{path}: a nullable enum must list null"
+
+
+def test_tom_tools_add_belief_updates_everywhere_and_a_prediction_to_offers() -> None:
+    tools = _tools_by_name(cast(list[object], TOM_TOOLS))
+    baseline = _tools_by_name(cast(list[object], BAZAAR_TOOLS))
+
+    assert set(tools) == set(baseline)
+    for name, tool in tools.items():
+        parameters = cast(dict[str, object], tool["parameters"])
+        properties = cast(dict[str, object], parameters["properties"])
+        baseline_properties = cast(
+            dict[str, object], cast(dict[str, object], baseline[name]["parameters"])["properties"]
+        )
+        assert tool["strict"] is True
+        assert "belief_updates" in properties
+        assert ("predicted_acceptance" in properties) == (name == "offer")
+        # The action arguments themselves are the baseline's.
+        assert {key: value for key, value in properties.items() if key in baseline_properties} == (
+            baseline_properties
+        )
+        _assert_strict(parameters, name)
+
+
+def test_tom_agent_returns_beliefs_and_prediction_with_its_action(tmp_path: Path) -> None:
+    agent = TomBazaarAgent()
+    client = _agent_with_reply(agent, "offer", OFFER_ARGUMENTS)
+
+    decision = asyncio.run(agent.run("Latest Bazaar state", RunContext(cwd=tmp_path)))
+
+    assert json.loads(decision) == {"action": "offer", **OFFER_ARGUMENTS}
+    request = client.responses.create.await_args.kwargs
+    assert request["instructions"] == DECISION_INSTRUCTIONS + MEMORY_INSTRUCTIONS + TOM_INSTRUCTIONS
+    assert request["tools"] == TOM_TOOLS
+    assert request["timeout"] == BazaarAgent.REQUEST_TIMEOUT_SECONDS
+
+
+def test_tom_agent_accepts_wait_with_empty_belief_updates(tmp_path: Path) -> None:
+    agent = TomBazaarAgent()
+    _agent_with_reply(agent, "wait", {"belief_updates": []})
+
+    decision = asyncio.run(agent.run("Latest Bazaar state", RunContext(cwd=tmp_path)))
+
+    assert json.loads(decision) == {"action": "wait", "belief_updates": []}
+
+
+def test_tom_agent_rejects_a_tool_call_without_belief_updates(tmp_path: Path) -> None:
+    agent = TomBazaarAgent()
+    _agent_with_reply(agent, "wait", {})
+
+    with pytest.raises(ValueError, match="invalid parameter set"):
+        asyncio.run(agent.run("Latest Bazaar state", RunContext(cwd=tmp_path)))
+
+
+@pytest.mark.parametrize(
+    ("kind", "agent_class"),
+    [
+        (None, BazaarAgent),
+        ("", BazaarAgent),
+        ("baseline", BazaarAgent),
+        ("tom", TomBazaarAgent),
+    ],
+)
+def test_worker_creates_the_agent_for_its_kind(
+    kind: str | None, agent_class: type[BazaarAgent]
+) -> None:
+    assert type(create_agent(kind)) is agent_class
+
+
+def test_worker_rejects_an_unknown_kind() -> None:
+    with pytest.raises(ValueError, match="Unknown BAZAAR_AGENT_KIND 'oracle'"):
+        create_agent("oracle")

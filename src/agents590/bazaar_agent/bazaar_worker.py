@@ -2,12 +2,31 @@
 
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 from typing import cast
 
 from agents590.bazaar_agent import BazaarAgent
+from agents590.bazaar_tom_agent import TomBazaarAgent
 from agents590.contracts import RunContext
+
+# The JavaScript bridge sets BAZAAR_AGENT_KIND for each strategy.
+AGENT_KINDS: dict[str, type[BazaarAgent]] = {
+    "baseline": BazaarAgent,
+    "tom": TomBazaarAgent,
+}
+
+
+def create_agent(kind: str | None) -> BazaarAgent:
+    """Return the agent for a kind; unset means the baseline."""
+    name = kind or "baseline"
+    agent_class = AGENT_KINDS.get(name)
+    if agent_class is None:
+        raise ValueError(
+            f"Unknown BAZAAR_AGENT_KIND {name!r}; expected one of {', '.join(AGENT_KINDS)}."
+        )
+    return agent_class()
 
 
 async def _handle_request(agent: BazaarAgent, line: str) -> dict[str, object]:
@@ -43,7 +62,12 @@ async def _handle_request(agent: BazaarAgent, line: str) -> dict[str, object]:
 
 async def main() -> None:
     """Handle requests sequentially and keep stdout reserved for JSON responses."""
-    agent = BazaarAgent()
+    try:
+        agent = create_agent(os.environ.get("BAZAAR_AGENT_KIND"))
+    except ValueError as error:
+        # Fail at startup: the bridge reports the exit to the strategy.
+        print(error, file=sys.stderr)
+        raise SystemExit(2) from error
     try:
         for line in sys.stdin:
             response = await _handle_request(agent, line)

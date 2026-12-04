@@ -9,23 +9,32 @@ const { logMessage } = require('./services/message-logger');
 const { createIncomingMessageHandler } = require('./services/incoming-message-handlers');
 const { createMessageSender } = require('./services/outgoing-message-sender');
 const { getStrategyFactory, getStrategyNames } = require('./strategies');
+const { PHASE } = require('./strategies/bazaar/constants');
+
+const USAGE = 'Usage: npm start -- --strategy <name> [--exit-on-finish]';
+// Time allowed for the agent worker to stop after the run ends.
+const EXIT_GRACE_MS = 15000;
 
 let createStrategy;
+let exitOnFinish;
 try {
   const { values } = parseArgs({
     options: {
       strategy: { type: 'string' },
+      'exit-on-finish': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
   if (values.help) {
-    console.log(`Usage: npm start -- --strategy <name>\nAvailable strategies: ${getStrategyNames().join(', ')}`);
+    console.log(`${USAGE}\nAvailable strategies: ${getStrategyNames().join(', ')}`);
+    console.log('--exit-on-finish (or BAZAAR_EXIT_ON_FINISH=1) disconnects and exits when the run ends.');
     process.exit(0);
   }
   createStrategy = getStrategyFactory(values.strategy);
+  exitOnFinish = Boolean(values['exit-on-finish']) || process.env.BAZAAR_EXIT_ON_FINISH === '1';
 } catch (error) {
   console.error(error.message);
-  console.error('Usage: npm start -- --strategy <name>');
+  console.error(USAGE);
   process.exit(1);
 }
 
@@ -97,7 +106,23 @@ socket.on('message', (data, isBinary) => {
   } catch (error) {
     console.error(`Failed to handle incoming message: ${error.message}`);
   }
+
+  // The strategy has recorded the final state, so the report is complete.
+  const phase = message.state?.phase;
+  if (exitOnFinish && (phase === PHASE.FINISHED || phase === PHASE.ABORTED)) {
+    finishRun(phase === PHASE.FINISHED ? 'finished' : 'aborted');
+  }
 });
+
+let runEnded = false;
+function finishRun(how) {
+  if (runEnded) return;
+  runEnded = true;
+  console.log(`Run ${how}; disconnecting.`);
+  shutdown();
+  // Exit normally once the socket and agent worker close; force it if they hang.
+  setTimeout(() => process.exit(0), EXIT_GRACE_MS).unref();
+}
 
 socket.on('error', (error) => {
   console.error(`WebSocket error: ${error.message}`);

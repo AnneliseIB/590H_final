@@ -515,3 +515,31 @@ test('strategy discards a late decision when an unseen incoming offer arrived', 
 	assert.equal(sent[1].accept.body.offerId, 'offer-9');
 	strategy.close();
 });
+
+test('strategy records the agent configuration and stops asking once the run ends', async () => {
+	let calls = 0;
+	const agentInfo = [];
+	const agent = { kind: 'baseline', model: 'test-deployment', instructions_sha256: 'abc' };
+	const strategy = createAibowersAgentStrategy({
+		sendClientMessage() {},
+		agentBridge: {
+			requestDecision: async () => {
+				calls += 1;
+				return { ...answer('{"action":"wait"}'), agent };
+			},
+			close() {},
+		},
+		runReportLogger: { ...quietReport(), recordAgentInfo: info => agentInfo.push(info) },
+	});
+
+	strategy.onState({ ...state(), phase: 2 });
+	strategy.onReadiness({ runId: 'run-1', ready: true, snapshotSequence: 1 });
+	await settle();
+	// PHASE_FINISHED: every command would be rejected, so no model call is spent.
+	strategy.onState({ ...state(), snapshotSequence: 2, tick: 1, phase: 4 });
+	await settle();
+
+	assert.equal(calls, 1);
+	assert.deepEqual(agentInfo, [agent]);
+	strategy.close();
+});

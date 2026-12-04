@@ -9,19 +9,22 @@ try {
     options: {
       count: { type: 'string', short: 'n', default: '3' },
       strategy: { type: 'string' },
+      'exit-on-finish': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
     strict: true,
   }));
 } catch (error) {
   console.error(error.message);
-  console.error('Usage: npm run start:many -- [--count <number>] --strategy <name>');
+  console.error('Usage: npm run start:many -- [--count <number>] --strategy <name> [--exit-on-finish]');
   process.exit(1);
 }
 
 if (values.help) {
-  console.log('Usage: npm run start:many -- [--count <number>] --strategy <name>');
+  console.log('Usage: npm run start:many -- [--count <number>] --strategy <name> [--exit-on-finish]');
   console.log('Starts one client per station using ../validation-credentials.json.');
+  console.log('With --exit-on-finish every client exits when the run ends, and so does this launcher;');
+  console.log('it exits non-zero if any client failed.');
   process.exit(0);
 }
 
@@ -59,9 +62,12 @@ const clientArguments = [];
 if (values.strategy) {
   clientArguments.push('--strategy', values.strategy);
 }
+if (values['exit-on-finish']) clientArguments.push('--exit-on-finish');
 
 const clients = [];
 let shuttingDown = false;
+let clientsRunning = 0;
+let clientFailed = false;
 // The server directory lists every configured station, including ones with no
 // client; tell each agent which peers can actually respond to offers.
 const peerIds = selectedPlayers.slice(0, count).map(player => player.station_id).join(',');
@@ -94,13 +100,19 @@ for (let index = 0; index < count; index += 1) {
   });
 
   clients.push(client);
+  clientsRunning += 1;
   client.on('error', (error) => {
+    clientFailed = true;
     console.error(`Client ${clientNumber} failed to start: ${error.message}`);
   });
   client.on('exit', (code, signal) => {
+    clientsRunning -= 1;
     if (!shuttingDown && code !== 0) {
+      clientFailed = true;
       console.error(`Client ${clientNumber} exited with ${signal || `code ${code}`}.`);
     }
+    // A caller running games in a batch needs to know whether this one worked.
+    if (clientsRunning === 0) process.exitCode = clientFailed ? 1 : 0;
   });
 }
 

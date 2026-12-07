@@ -7,7 +7,8 @@
     "start": "node client.js",
     "start:many": "node start-clients.js",
     "test": "node --test",
-    "experiment": "node run-experiment.js"
+    "experiment": "node run-experiment.js",
+    "compare": "node compare-runs.js"
   },
   "dependencies": {
     "dotenv": "^18.0.3",

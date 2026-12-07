@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Theory of Mind in a Spaceport Trading Game</title>
+<meta name="description" content="COMP590H final project: does theory of mind improve an LLM agent's strategy in a simple trading game?">
+<style>
+  :root {
+    --gold: #ffe81f;
+    --ink: #e8ecf4;
+    --dim: #9aa4b8;
+    --panel: rgba(10, 14, 28, 0.78);
+    --line: rgba(255, 232, 31, 0.25);
+    --blue: #4fc3ff;
+    --red: #ff5a5a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #000; color: var(--ink); }
+  body {
+    font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+  }
+  #stars { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; }
+  main, header, footer { position: relative; z-index: 1; }
+
+  /* ---------- Hero with opening crawl ---------- */
+  header {
+    height: 100vh; min-height: 560px;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+    overflow: hidden; text-align: center;
+  }
+  .intro {
+    margin-top: 12vh; color: var(--blue); font-size: clamp(1rem, 2.2vw, 1.4rem);
+    letter-spacing: .02em; opacity: 0; animation: fadeInOut 5s ease 0.3s forwards;
+  }
+  @keyframes fadeInOut { 0% {opacity:0} 15% {opacity:1} 80% {opacity:1} 100% {opacity:0} }
+  .crawl-wrap {
+    position: absolute; inset: 0; perspective: 380px; perspective-origin: 50% 30%;
+    display: flex; justify-content: center; pointer-events: none;
+  }
+  .crawl {
+    position: absolute; top: 100%; width: min(42rem, 88vw);
+    color: var(--gold); font-weight: 700; text-align: justify;
+    font-size: clamp(1.1rem, 2.6vw, 1.9rem); line-height: 1.5;
+    transform-origin: 50% 100%;
+    animation: crawl 40s linear 4.5s forwards;
+  }
+  .crawl .episode { text-align: center; font-size: .8em; letter-spacing: .15em; }
+  .crawl h2 { text-align: center; text-transform: uppercase; font-size: 1.5em; margin: .2em 0 .8em; letter-spacing: .05em; }
+  @keyframes crawl {
+    0%   { transform: rotateX(25deg) translateY(0); opacity: 1; }
+    90%  { opacity: 1; }
+    100% { transform: rotateX(25deg) translateY(-260vh); opacity: 0; }
+  }
+  .title-card {
+    position: absolute; bottom: 7vh; left: 0; right: 0; padding: 0 1rem;
+    /* Fades out from 3.5s so it is gone when the crawl starts (4.5s, lasts 40s), then fades back in. */
+    animation: titleFade 42s ease 3.5s both;
+  }
+  @keyframes titleFade {
+    0%   { opacity: 1; visibility: visible; }
+    2.4% { opacity: 0; visibility: hidden; }
+    95%  { opacity: 0; visibility: hidden; }
+    100% { opacity: 1; visibility: visible; }
+  }
+  .title-card h1 {
+    margin: 0; color: var(--gold); text-transform: uppercase; letter-spacing: .08em;
+    font-size: clamp(1.5rem, 4.4vw, 3rem); line-height: 1.15;
+    text-shadow: 0 0 18px rgba(255, 232, 31, .45);
+  }
+  .title-card p { margin: .6rem 0 1.2rem; color: var(--dim); }
+  .btn {
+    display: inline-block; padding: .55rem 1.1rem; margin: .25rem;
+    border: 1px solid var(--gold); color: var(--gold); text-decoration: none;
+    border-radius: 999px; font-size: .95rem; background: rgba(0,0,0,.4);
+    transition: background .2s, color .2s;
+  }
+  .btn:hover, .btn:focus-visible { background: var(--gold); color: #000; outline: none; }
+  .skip { position: absolute; top: 1rem; right: 1rem; font-size: .85rem; }
+  @media (prefers-reduced-motion: reduce) {
+    .intro, .crawl, .title-card { animation: none; }
+    .intro { opacity: 0; }
+    .crawl { display: none; }
+  }
+
+  /* ---------- Content ---------- */
+  nav {
+    position: sticky; top: 0; z-index: 2;
+    background: rgba(0,0,0,.72); backdrop-filter: blur(6px);
+    border-bottom: 1px solid var(--line);
+  }
+  nav ul {
+    max-width: 68rem; margin: 0 auto; padding: .6rem 1rem;
+    list-style: none; display: flex; gap: 1.2rem; flex-wrap: wrap; justify-content: center;
+  }
+  nav a { color: var(--ink); text-decoration: none; font-size: .92rem; letter-spacing: .04em; }
+  nav a:hover { color: var(--gold); }
+  main { max-width: 68rem; margin: 0 auto; padding: 2.5rem 1rem 3rem; }
+  section {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    padding: 1.6rem 1.8rem; margin: 0 0 1.8rem;
+    box-shadow: 0 0 40px rgba(79, 195, 255, .05);
+    scroll-margin-top: 4rem;
+  }
+  h2.sec { margin: 0 0 .8rem; color: var(--gold); text-transform: uppercase; letter-spacing: .08em; font-size: 1.3rem; }
+  h3 { color: var(--blue); margin: 1.4rem 0 .4rem; font-size: 1.05rem; }
+  a { color: var(--blue); }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em;
+         background: rgba(255,255,255,.07); padding: .1em .35em; border-radius: 4px; }
+  pre { background: #05070f; border: 1px solid rgba(255,255,255,.08); border-radius: 8px;
+        padding: 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .question {
+    border-left: 3px solid var(--gold); padding: .4rem 0 .4rem 1rem; margin: 1rem 0;
+    font-size: 1.15rem; color: #fff;
+  }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem; margin: 1rem 0 1.4rem; }
+  .stat {
+    border: 1px solid var(--line); border-radius: 10px; padding: 1rem; text-align: center;
+    background: rgba(0,0,0,.35);
+  }
+  .stat .num { display: block; font-size: 1.9rem; font-weight: 700; color: var(--gold); line-height: 1.2; }
+  .stat .lbl { color: var(--dim); font-size: .88rem; }
+  .agents { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; }
+  .agent { border: 1px solid rgba(255,255,255,.1); border-radius: 10px; padding: 1rem 1.1rem; background: rgba(0,0,0,.3); }
+  .agent h3 { margin-top: 0; }
+  .agent .tag { display: inline-block; font-size: .75rem; padding: .1rem .5rem; border-radius: 999px;
+                border: 1px solid var(--dim); color: var(--dim); margin-bottom: .4rem; }
+  .agent.tom { border-color: rgba(255, 232, 31, .4); }
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .86rem; font-variant-numeric: tabular-nums; }
+  th, td { padding: .5rem .6rem; border-bottom: 1px solid rgba(255,255,255,.08); text-align: right; white-space: nowrap; }
+  th:nth-child(-n+2), td:nth-child(-n+2) { text-align: left; }
+  thead th { color: var(--gold); font-weight: 600; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: #070a14; }
+  tbody tr:hover { background: rgba(79,195,255,.06); }
+  td.group { color: var(--dim); }
+  td.fav-tom { color: var(--gold); }
+  td.fav-base { color: var(--blue); }
+  tr.primary td { font-weight: 700; }
+  .note { color: var(--dim); font-size: .9rem; }
+  figure { margin: 1.4rem 0 0; text-align: center; }
+  figure img { max-width: 100%; background: #fff; border-radius: 8px; padding: .5rem; }
+  figcaption { color: var(--dim); font-size: .88rem; margin-top: .4rem; }
+  ul.clean { padding-left: 1.2rem; }
+  ul.clean li { margin: .35rem 0; }
+  footer { text-align: center; color: var(--dim); font-size: .85rem; padding: 1rem 1rem 2.5rem; }
+</style>
+</head>
+<body>
+<canvas id="stars" aria-hidden="true"></canvas>
+
+<header>
+  <a class="btn skip" href="#overview">Skip intro ↓</a>
+  <p class="intro">A long time ago, in a repo far, far away...</p>
+
+  <div class="crawl-wrap" aria-hidden="true">
+    <div class="crawl">
+      <p class="episode">COMP590H · FINAL PROJECT</p>
+      <h2>A New Mind</h2>
+      <p>It is a dark time for the galaxy. Clients suffered famine and thirst after prompt engineering failed to improve trading behavior.  Planets died waiting for water while others had lakes-worth of reserves.</p>
+      <p>The rebellion has been planning in secret.  A powerful tool to understand friends and enemies alike is being developed, to take the Empire down...</p>
+    </div>
+  </div>
+
+  <div class="title-card">
+    <h1>Agent Theory of Mind<br>in a Simple Trading Game</h1>
+    <p>Does modelling other agents' minds help an LLM trade, survive and stay healthy?</p>
+    <a class="btn" href="#results">See the results</a>
+    <a class="btn" href="https://github.com/AnneliseIB/590H_final">View on GitHub</a>
+  </div>
+</header>
+
+<nav aria-label="Sections">
+  <ul>
+    <li><a href="#overview">Overview</a></li>
+    <li><a href="#settings">Settings</a></li>
+    <li><a href="#agents">Agents</a></li>
+    <li><a href="#running">Running</a></li>
+    <li><a href="#results">Results</a></li>
+    <li><a href="#limitations">Limitations</a></li>
+  </ul>
+</nav>
+
+<main>
+  <section id="overview">
+    <h2 class="sec">Mission briefing</h2>
+    <p><em>Final project for COMP590H (AI Engineering).</em></p>
+    <p>This project tests how theory of mind (ToM) changes the behavior of a custom agent in a simple trading game. The game runs over a WebSocket server and tasks clients with trading resources to stay alive and build a surplus. Agents are compared on survival, surplus and strategy metrics to judge how much ToM helps.</p>
+    <p class="question">Does implementing theory of mind improve agent strategy in a simple, competitive game?</p>
+    <h3>Sources</h3>
+    <ul class="clean">
+      <li><a href="https://aclanthology.org/2023.emnlp-main.13/">Theory of Mind for Multi-Agent Collaboration via Large Language Models</a> (Li et al., EMNLP 2023)</li>
+      <li><a href="https://arxiv.org/abs/2407.07086">Hypothetical Minds: Scaffolding Theory of Mind for Multi-Agent Tasks with Large Language Models</a> (Cross et al.)</li>
+    </ul>
+  </section>
+
+  <section id="settings">
+    <h2 class="sec">Settings</h2>
+    <ul class="clean">
+      <li><strong>Model:</strong> gpt-6-luna via UNC Azure</li>
+      <li><strong>Client:</strong> the client runs the agent through <code>bazaar_worker.py</code></li>
+      <li><strong>Test server:</strong> 8000 ms ticks, 30 ticks per game, 3 stations (water, food and components specialists)</li>
+    </ul>
+  </section>
+
+  <section id="agents">
+    <h2 class="sec">The agents</h2>
+    <div class="agents">
+      <div class="agent">
+        <span class="tag">baseline · aibowers-agent</span>
+        <h3>BazaarAgent</h3>
+        <p>Makes each decision in a single-turn prompt. <code>DECISION_INSTRUCTIONS</code> describes the game and a tool for each game action. The agent receives the game state and a short action buffer.</p>
+      </div>
+      <div class="agent">
+        <span class="tag">control · memory-agent · not yet run</span>
+        <h3>MemoryBazaarAgent</h3>
+        <p>Subclasses BazaarAgent. It also receives <code>peer_facts</code> and a <code>replay_buffer</code> of other stations' actions. <code>MEMORY_INSTRUCTIONS</code> explains what that history is for. It has no ToM prompting and no belief store.</p>
+      </div>
+      <div class="agent tom">
+        <span class="tag">treatment · tom-agent</span>
+        <h3>TomBazaarAgent</h3>
+        <p>Subclasses BazaarAgent and adds <code>TOM_INSTRUCTIONS</code>, which explains beliefs and asks the model to reflect. The model emits belief updates following the <code>BELIEF_UPDATE</code> schema, for example a <code>likely_specialty</code> enum plus written evidence. The client stores these updates in <code>peer-model.js</code>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="running">
+    <h2 class="sec">Running the model</h2>
+    <p>The experiment ran on a test server built in class to model the Spaceport Bazaar game. The server code is in the <a href="https://github.com/escoats/spaceport_test_server">spaceport_test_server repository</a>.</p>
+    <p>The server checks per-client credentials, which it regenerates on every run. Store them in <code>validation-credentials.json</code> under <code>/src</code>.</p>
+
+    <h3>Scenario (server <code>default.json</code>)</h3>
+<pre><code>{
+  "duration_ticks": 30,
+  "tick_duration_ms": 8000,
+  "economy": {"upkeep": {"water": 2, "food": 1, "components": 1}, "production_per_tick": 8,
+              "max_health": 100, "shortage_damage_per_unit": 2, "recovery_per_fully_supplied_tick": 1,
+              "max_offer_ttl_ticks": 3, "max_open_outgoing_offers": 1},
+  "stations": [
+    {"id": "P01", "specialty": "water",      "inventory": {"water": 24, "food": 6,  "components": 8}},
+    {"id": "P02", "specialty": "food",       "inventory": {"water": 0,  "food": 16, "components": 12}},
+    {"id": "P03", "specialty": "components", "inventory": {"water": 8,  "food": 8,  "components": 12}}
+  ]
+}</code></pre>
+
+    <h3>Single run</h3>
+    <p>Start the server:</p>
+<pre><code>make run MIN=3</code></pre>
+    <p>Then, in a new terminal:</p>
+<pre><code>cd /workspaces/590Final_Container/590H_final/src/client
+unset BAZAAR_ACCESS_TOKEN BAZAAR_STATION_ID
+cp ../../../spaceport_test_server/validation-credentials.json ../validation-credentials.json
+npm run start:many -- --count 3 --strategy SET_STRATEGY</code></pre>
+
+    <h3>Multi-strategy comparison</h3>
+    <p>Support for the comparison run is on the server's <code>aibowers-agent-support</code> branch.</p>
+<pre><code>git switch aibowers-agent-support
+uv run python -m spaceport_test_server.demo_server --scenario scenarios/SCENARIO_FILE.json \
+  --credential-file ./validation-credentials.json --repeat-runs</code></pre>
+    <p class="note">Scenario logs are written to <code>client/logs</code>.</p>
+  </section>
+
+  <section id="results">
+    <h2 class="sec">Results</h2>
+    <p>BazaarAgent (<code>aibowers-agent</code>) against TomBazaarAgent (<code>tom-agent</code>), 4 games each.</p>
+
+    <div class="stats">
+      <div class="stat"><span class="num">31.5 → 4.5</span><span class="lbl">Unmet upkeep units (primary metric)</span></div>
+      <div class="stat"><span class="num">83.75 → 100</span><span class="lbl">Mean final health</span></div>
+      <div class="stat"><span class="num">16 → 21</span><span class="lbl">Trades per game</span></div>
+      <div class="stat"><span class="num">+68%</span><span class="lbl">Tokens used (cost of ToM)</span></div>
+    </div>
+
+    <p class="note">Each game is one observation. Difference = treatment − baseline, with a 95% bootstrap interval. p is a two-sided permutation test (exact when every split can be listed). With these group sizes the smallest possible two-sided p is 0.029.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Group</th><th>Metric</th><th>aibowers-agent</th><th>tom-agent</th><th>Difference [95% CI]</th><th>d</th><th>p</th><th>Favours</th></tr>
+        </thead>
+        <tbody>
+          <tr class="primary"><td class="group">Outcome</td><td>Unmet upkeep units (total) · primary</td><td>31.50 ± 9.54</td><td>4.50 ± 2.52</td><td>-27 [-35.50, -19]</td><td>-3.87</td><td>0.029</td><td class="fav-tom">tom-agent</td></tr>
+          <tr><td class="group">Outcome</td><td>Mean final health</td><td>83.75 ± 8.86</td><td>100 ± 0</td><td>16.25 [8, 24.08]</td><td>2.59</td><td>0.029</td><td class="fav-tom">tom-agent</td></tr>
+          <tr><td class="group">Outcome</td><td>Mean lowest health</td><td>81 ± 5.46</td><td>97.17 ± 1.37</td><td>16.17 [12, 21.33]</td><td>4.06</td><td>0.029</td><td class="fav-tom">tom-agent</td></tr>
+          <tr><td class="group">Outcome</td><td>Shortage ticks (total)</td><td>16.25 ± 4.19</td><td>2.25 ± 1.26</td><td>-14 [-18, -10.75]</td><td>-4.52</td><td>0.029</td><td class="fav-tom">tom-agent</td></tr>
+          <tr><td class="group">Outcome</td><td>Stations survived</td><td>3 ± 0</td><td>3 ± 0</td><td>0 [0, 0]</td><td>—</td><td>1</td><td>—</td></tr>
+          <tr><td class="group">Trading</td><td>Trades</td><td>16 ± 1.41</td><td>21 ± 1.41</td><td>5 [3.50, 6.75]</td><td>3.54</td><td>0.029</td><td class="fav-tom">tom-agent</td></tr>
+          <tr><td class="group">Trading</td><td>Units received in trades</td><td>376.50 ± 13.77</td><td>488.75 ± 13.23</td><td>112.25 [96.25, 128.25]</td><td>8.31</td><td>0.029</td><td class="fav-tom">tom-agent</td></tr>
+          <tr><td class="group">Trading</td><td>Offers proposed</td><td>23 ± 2.58</td><td>26.75 ± 0.50</td><td>3.75 [1.50, 6]</td><td>2.02</td><td>0.057</td><td>—</td></tr>
+          <tr><td class="group">Trading</td><td>Offer acceptance rate</td><td>0.70 ± 0.03</td><td>0.78 ± 0.05</td><td>0.09 [0.04, 0.14]</td><td>2.18</td><td>0.029</td><td class="fav-tom">tom-agent</td></tr>
+          <tr><td class="group">Trading</td><td>Share of offers targeted</td><td>0.85 ± 0.04</td><td>0.90 ± 0.06</td><td>0.06 [-0.01, 0.11]</td><td>1.06</td><td>0.200</td><td class="fav-tom">tom-agent</td></tr>
+          <tr><td class="group">Trading</td><td>Targeted offer acceptance rate</td><td>0.70 ± 0.10</td><td>0.79 ± 0.11</td><td>0.10 [-0.03, 0.22]</td><td>0.92</td><td>0.229</td><td class="fav-tom">tom-agent</td></tr>
+          <tr><td class="group">Trading</td><td>Incoming offers accepted (rate)</td><td>0.70 ± 0.03</td><td>0.78 ± 0.05</td><td>0.09 [0.04, 0.14]</td><td>2.18</td><td>0.029</td><td>—</td></tr>
+          <tr><td class="group">Cost</td><td>Tokens</td><td>599312.50 ± 23676.87</td><td>1009453.25 ± 71380.52</td><td>410140.75 [344151.25, 466754.50]</td><td>7.71</td><td>0.029</td><td class="fav-base">aibowers-agent</td></tr>
+          <tr><td class="group">Cost</td><td>Mean response time (s)</td><td>1.93 ± 0.11</td><td>2.34 ± 0.28</td><td>0.41 [0.18, 0.68]</td><td>1.93</td><td>0.057</td><td class="fav-base">aibowers-agent</td></tr>
+          <tr><td class="group">Cost</td><td>Discarded late decisions</td><td>16.50 ± 6.35</td><td>17.75 ± 2.63</td><td>1.25 [-5.25, 6]</td><td>0.26</td><td>0.914</td><td class="fav-base">aibowers-agent</td></tr>
+          <tr><td class="group">Cost</td><td>Blocked decisions</td><td>12.75 ± 5.56</td><td>17.75 ± 3.59</td><td>5 [-1, 10]</td><td>1.07</td><td>0.229</td><td class="fav-base">aibowers-agent</td></tr>
+          <tr><td class="group">Cost</td><td>Failed model calls</td><td>0.25 ± 0.50</td><td>0 ± 0</td><td>-0.25 [-0.75, 0]</td><td>-0.71</td><td>1</td><td class="fav-tom">tom-agent</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <figure>
+      <img src="assets/figure.svg" alt="Comparison chart of aibowers-agent and tom-agent across the experiment's metrics">
+      <figcaption>Comparison figure generated by <code>compare-runs.js</code> for the tom-vs-base experiment.</figcaption>
+    </figure>
+  </section>
+
+  <section id="limitations">
+    <h2 class="sec">Limitations and next steps</h2>
+    <ul class="clean">
+      <li>These results say little about agent ToM in general, because the game's action space is so narrow. Strategy is limited by the game's six actions and its survival rules. That covers both what the agent perceives in others and what it does in response.</li>
+      <li>These runs compared BazaarAgent with TomBazaarAgent. TomBazaarAgent also gets much more context about other stations' actions, so the gains may come from that extra context rather than from ToM itself. MemoryBazaarAgent was added for future evaluations to separate the two. It gets the same peer history as TomBazaarAgent but no ToM prompting and no belief store.</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  COMP590H · AI Engineering · Final project<br>
+  May the best trader survive.
+</footer>
+
+<script>
+(() => {
+  const canvas = document.getElementById('stars');
+  const ctx = canvas.getContext('2d');
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let stars = [], w = 0, h = 0, dpr = 1;
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = canvas.clientWidth; h = canvas.clientHeight;
+    canvas.width = w * dpr; canvas.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const count = Math.round((w * h) / 2600);
+    stars = Array.from({ length: count }, () => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: Math.random() < 0.92 ? Math.random() * 1.1 + 0.2 : Math.random() * 1.6 + 1,
+      a: Math.random() * 0.7 + 0.3,
+      tw: Math.random() * 0.02 + 0.004,
+      ph: Math.random() * Math.PI * 2,
+      vy: Math.random() * 0.06 + 0.01,
+      tint: Math.random() < 0.12 ? (Math.random() < 0.5 ? '180,210,255' : '255,240,200') : '255,255,255',
+    }));
+  }
+
+  function draw(t) {
+    ctx.clearRect(0, 0, w, h);
+    for (const s of stars) {
+      const alpha = reduce ? s.a : s.a * (0.65 + 0.35 * Math.sin(s.ph + t * s.tw));
+      ctx.fillStyle = `rgba(${s.tint},${alpha})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+      if (!reduce) {
+        s.y += s.vy;
+        if (s.y > h + 2) { s.y = -2; s.x = Math.random() * w; }
+      }
+    }
+    if (!reduce) requestAnimationFrame(draw);
+  }
+
+  window.addEventListener('resize', () => { resize(); if (reduce) draw(0); });
+  resize();
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>

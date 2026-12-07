@@ -2,6 +2,8 @@
 
 _The following was implemented for the final project in COMP590H (AI Engineering)_
 
+Visit the live Github Pages [here](https://anneliseib.github.io/590H_final/)!
+
 This project seeks to test how theory of mind changes the behavior of a custom agent in a simple trading game. The game, run via websocket performance, tasks clients with trading resources to stay alive and improve surplus. Agent performance across survival, surplus, and strategy metrics is compared to evaluate the effictiveness of ToM.
 
 **Questions**

@@ -1,4 +1,3 @@
-const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env'), quiet: true });
 require('dotenv').config({ path: path.resolve(__dirname, '../.env'), quiet: true });
@@ -8,6 +7,7 @@ const { decodeServerMessage } = require('./encoding');
 const { logMessage } = require('./services/message-logger');
 const { createIncomingMessageHandler } = require('./services/incoming-message-handlers');
 const { createMessageSender } = require('./services/outgoing-message-sender');
+const { loadStationToken } = require('./services/credentials');
 const { getStrategyFactory, getStrategyNames } = require('./strategies');
 const { PHASE } = require('./strategies/bazaar/constants');
 
@@ -51,14 +51,11 @@ if (!['ws:', 'wss:'].includes(endpointUrl.protocol)) {
 let accessToken = process.env.BAZAAR_ACCESS_TOKEN;
 if (!accessToken) {
   const credentialsPath = path.resolve(__dirname, '../validation-credentials.json');
-  const credentials = JSON.parse(fs.readFileSync(credentialsPath, 'utf8'));
-  const stationId = process.env.BAZAAR_STATION_ID || 'P01';
-  const player = credentials.players.find(({ station_id }) => station_id === stationId);
-
-  if (!player || !player.token) {
-    throw new Error(`Set BAZAAR_ACCESS_TOKEN or provide credentials for station ${stationId}`);
+  try {
+    accessToken = loadStationToken(credentialsPath, process.env.BAZAAR_STATION_ID || 'P01');
+  } catch (error) {
+    throw new Error(`${error.message} Or set BAZAAR_ACCESS_TOKEN.`);
   }
-  accessToken = player.token;
 }
 
 const requestedProtocol = 'bazaar.protobuf.v2';

@@ -11,6 +11,7 @@ import pytest
 
 from agents590.bazaar_agent import BAZAAR_TOOLS, DECISION_INSTRUCTIONS, BazaarAgent
 from agents590.bazaar_agent.bazaar_worker import create_agent, handle_request
+from agents590.bazaar_memory_agent import MEMORY_INSTRUCTIONS, MemoryBazaarAgent
 from agents590.bazaar_tom_agent import TOM_INSTRUCTIONS, TOM_TOOLS, TomBazaarAgent
 from agents590.contracts import RunContext
 from agents590.provider import UNCOpenAISettings
@@ -130,6 +131,7 @@ def test_tom_agent_rejects_a_tool_call_without_belief_updates(tmp_path: Path) ->
         (None, BazaarAgent),
         ("", BazaarAgent),
         ("baseline", BazaarAgent),
+        ("memory", MemoryBazaarAgent),
         ("tom", TomBazaarAgent),
     ],
 )
@@ -169,3 +171,36 @@ def test_worker_reports_the_agent_configuration_with_each_decision(tmp_path: Pat
 
     assert response["decision"] == '{"action":"wait"}'
     assert response["agent"] == {"kind": "tom", **agent.describe("test-deployment")}
+
+
+def test_memory_agent_describes_peer_history_with_the_baseline_tools(tmp_path: Path) -> None:
+    agent = MemoryBazaarAgent()
+    arguments: dict[str, object] = {
+        "offer_id": "demo-offer-1",
+        "reason": "It supplies the water I lack.",
+    }
+    client = _agent_with_reply(agent, "accept", arguments)
+
+    decision = asyncio.run(agent.run("Latest Bazaar state", RunContext(cwd=tmp_path)))
+
+    assert json.loads(decision) == {"action": "accept", **arguments}
+    request = client.responses.create.await_args.kwargs
+    assert request["instructions"] == DECISION_INSTRUCTIONS + MEMORY_INSTRUCTIONS
+    assert request["tools"] == BAZAAR_TOOLS
+
+
+# The prompt and tool hashes every game of the tom-vs-base experiment recorded.
+# A change here means new runs no longer reproduce that experiment: start a new
+# experiment ID and update these values deliberately.
+TOM_VS_BASE_HASHES = {
+    BazaarAgent: ("cddd8792fe5b", "d8d0c6e6e943"),
+    TomBazaarAgent: ("1dbff59d88f4", "55df6879d81b"),
+}
+
+
+@pytest.mark.parametrize("agent_class", list(TOM_VS_BASE_HASHES))
+def test_prompts_match_the_tom_vs_base_experiment(agent_class: type[BazaarAgent]) -> None:
+    described = agent_class().describe("test-deployment")
+    assert (described["instructions_sha256"], described["tools_sha256"]) == (
+        TOM_VS_BASE_HASHES[agent_class]
+    )

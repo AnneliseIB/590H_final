@@ -8,12 +8,14 @@ from pathlib import Path
 from typing import cast
 
 from agents590.bazaar_agent import BazaarAgent
+from agents590.bazaar_memory_agent import MemoryBazaarAgent
 from agents590.bazaar_tom_agent import TomBazaarAgent
 from agents590.contracts import RunContext
 
 # The JavaScript bridge sets BAZAAR_AGENT_KIND for each strategy.
 AGENT_KINDS: dict[str, type[BazaarAgent]] = {
     "baseline": BazaarAgent,
+    "memory": MemoryBazaarAgent,
     "tom": TomBazaarAgent,
 }
 

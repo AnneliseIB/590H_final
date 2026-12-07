@@ -6,10 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "openai>=2,<3",
-    "protobuf>=5.29.3,<7",
     "python-dotenv>=1,<2",
-    "pyyaml>=6,<7",
-    "websockets>=14,<16",
 ]
 
 [project.scripts]
@@ -17,12 +14,8 @@ agents590 = "agents590.cli:main"
 openai-smoke = "agents590.smoke:main"
 
 [project.entry-points."agents590.agents"]
-krisj_starter = "agents590.krisj_starter:StarterAgent"
-krisj_echo = "agents590.krisj_echo:EchoAgent"
-webp_agent = "agents590.webp_agent:WebpAgent"
-lucasdmo_makenomistakes = "agents590.lucasdmo_makenomistakes:MyAgent"
-aibowers_agent = "agents590.aibowers_agent:MyAgent"
 bazaar_agent = "agents590.bazaar_agent:BazaarAgent"
+bazaar_memory_agent = "agents590.bazaar_memory_agent:MemoryBazaarAgent"
 bazaar_tom_agent = "agents590.bazaar_tom_agent:TomBazaarAgent"
 
 [dependency-groups]
@@ -42,7 +35,6 @@ packages = ["src/agents590"]
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-extend-exclude = ["src/agents590/client/bazaar_pb2.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ANN"]

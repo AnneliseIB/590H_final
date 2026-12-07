@@ -19,7 +19,10 @@ function createPeerAwareStrategy({ agentKind, label, includeBeliefs }) {
   });
 }
 
-
+// Implemented and unit-tested, but not run in the tom-vs-base experiment.
+const createMemoryAgentStrategy = createPeerAwareStrategy({
+  agentKind: 'memory', label: 'memory-agent', includeBeliefs: false,
+});
 const createTomAgentStrategy = createPeerAwareStrategy({
   agentKind: 'tom', label: 'tom-agent', includeBeliefs: true,
 });
@@ -27,7 +30,8 @@ const createTomAgentStrategy = createPeerAwareStrategy({
 /** Strategy name to factory, for every condition; the registry adds them all. */
 const AGENT_CONDITIONS = new Map([
   ['aibowers-agent', createAibowersAgentStrategy],
+  ['memory-agent', createMemoryAgentStrategy],
   ['tom-agent', createTomAgentStrategy],
 ]);
 
-module.exports = { AGENT_CONDITIONS, createTomAgentStrategy };
+module.exports = { AGENT_CONDITIONS, createMemoryAgentStrategy, createTomAgentStrategy };
